@@ -13,6 +13,7 @@ import { RankingList } from './components/dashboard/RankingList';
 import { ProtocolView } from './components/dashboard/ProtocolView';
 import { IoTManager } from './components/iot/IoTManager';
 import { HistoricalChart } from './components/analysis/HistoricalChart';
+import { PredictionAccuracyChart } from './components/analysis/PredictionAccuracyChart';
 import { TechnicalManual } from './components/analysis/TechnicalManual';
 
 import { useWeatherSimulation } from './hooks/useWeatherSimulation';
@@ -75,7 +76,7 @@ function Dashboard() {
       case 'map': return 'Visão Geral';
       case 'protocols': return 'Análise Preditiva';
       case 'iot': return 'Estações Automáticas';
-      case 'analysis': return 'Logs do Sistema';
+      case 'analysis': return 'Relatórios Históricos & Auditoria Preditiva';
       default: return 'Visão Geral';
     }
   };
@@ -175,6 +176,7 @@ function Dashboard() {
                 exit={{ opacity: 0, y: -10 }}
                 className="pb-10 space-y-8"
               >
+                <PredictionAccuracyChart stations={stations} />
                 <HistoricalChart stations={stations} />
                 <TechnicalManual />
               </motion.div>

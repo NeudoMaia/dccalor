@@ -14,6 +14,7 @@ import {
   obterEstacoesAtuais,
   obterSensacaoDiaria,
   obterPredicaoDiaria,
+  obterAuditoriaAcuraciaPreditiva,
   obterDocumentacaoObservatorio,
   extrairTempoFortalezaGMT3
 } from './observatorioService.js';
@@ -111,6 +112,18 @@ export default async function handler(req: any, res: any) {
         sucesso: true,
         tipo: 'predicao_diaria',
         ...dadosPredicao
+      });
+      return;
+    }
+
+    // Rota 4.1: Auditoria Comparativa de Acurácia e Confiabilidade (Predito 2 Dias vs Telemetria Real)
+    if (url.includes('/acuracia') || url.includes('/comparativo') || tipo === 'acuracia' || tipo === 'comparativo') {
+      const dias = diasParam || 30;
+      const dadosAcuracia = await obterAuditoriaAcuraciaPreditiva(dataParam, dias);
+      res.status(200).json({
+        sucesso: true,
+        tipo: 'auditoria_acuracia_preditiva',
+        ...dadosAcuracia
       });
       return;
     }

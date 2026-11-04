@@ -182,66 +182,90 @@ function auditarPacoteIoTPlugfield(stationId: string, rawMeasurementTime?: strin
   };
 }
 
-// 1. Static Neighborhood mappings for the 11 Defesa Civil weather stations
+// 1. Static Neighborhood mappings and official coordinates for the 11 Defesa Civil weather stations (Tabela 5)
 const STATION_MAPPINGS: Record<number, {
   cleanName: string;
   primaryArea: string;
   secondaryAreas: string[];
+  latDefault: number;
+  lngDefault: number;
 }> = {
   9169: {
     cleanName: 'Messejana',
     primaryArea: 'Messejana',
-    secondaryAreas: ['Cambeba', 'Paupina', 'Lagoa Redonda', 'Curió', 'Guajeru', 'José de Alencar', 'Coaçu']
+    secondaryAreas: ['Cambeba', 'Paupina', 'Lagoa Redonda', 'Curió', 'Guajeru', 'José de Alencar', 'Coaçu'],
+    latDefault: -3.82558,
+    lngDefault: -38.48523
   },
   8642: {
     cleanName: 'Centro',
     primaryArea: 'Centro',
-    secondaryAreas: ['Praia de Iracema', 'Aldeota', 'Meireles', 'Jacarecanga', 'Moura Brasil', 'Farias Brito']
+    secondaryAreas: ['Praia de Iracema', 'Aldeota', 'Meireles', 'Jacarecanga', 'Moura Brasil', 'Farias Brito'],
+    latDefault: -3.72339,
+    lngDefault: -38.53775
   },
   8836: {
     cleanName: 'Montese',
     primaryArea: 'Montese',
-    secondaryAreas: ['Parangaba', 'Vila União', 'Itaoca', 'Bom Futuro', 'Jardim América', 'Aeroporto', 'Serrinha']
+    secondaryAreas: ['Parangaba', 'Vila União', 'Itaoca', 'Bom Futuro', 'Jardim América', 'Aeroporto', 'Serrinha'],
+    latDefault: -3.77286,
+    lngDefault: -38.55822
   },
   9281: {
     cleanName: 'Benfica',
     primaryArea: 'Benfica',
-    secondaryAreas: ['Farias Brito', 'Rodolfo Teófilo', 'José Bonifácio', 'Gentilândia', 'Damas']
+    secondaryAreas: ['Farias Brito', 'Rodolfo Teófilo', 'José Bonifácio', 'Gentilândia', 'Damas'],
+    latDefault: -3.74822,
+    lngDefault: -38.53832
   },
   9134: {
     cleanName: 'Conjunto Esperança',
     primaryArea: 'Conjunto Esperança',
-    secondaryAreas: ['Parque Prefeito José Walter', 'Mondubim', 'Maraponga', 'Planalto Ayrton Senna', 'Aracapé']
+    secondaryAreas: ['Parque Prefeito José Walter', 'Mondubim', 'Maraponga', 'Planalto Ayrton Senna', 'Aracapé'],
+    latDefault: -3.81475,
+    lngDefault: -38.58992
   },
   9282: {
     cleanName: 'Granja Lisboa',
     primaryArea: 'Granja Lisboa',
-    secondaryAreas: ['Granja Portugal', 'Bom Jardim', 'Siqueira', 'Conjunto Ceará', 'Sertãozinho']
+    secondaryAreas: ['Granja Portugal', 'Bom Jardim', 'Siqueira', 'Conjunto Ceará', 'Sertãozinho'],
+    latDefault: -3.78997,
+    lngDefault: -38.61910
   },
   9242: {
     cleanName: 'Guararapes',
     primaryArea: 'Guararapes',
-    secondaryAreas: ['Luciano Cavalcante', 'Cocó', 'Patriolino Ribeiro', 'Salinas', 'Edson Queiroz']
+    secondaryAreas: ['Luciano Cavalcante', 'Cocó', 'Patriolino Ribeiro', 'Salinas', 'Edson Queiroz'],
+    latDefault: -3.76018,
+    lngDefault: -38.48371
   },
   9249: {
     cleanName: 'Jangurussu',
     primaryArea: 'Jangurussu',
-    secondaryAreas: ['Conjunto Palmeiras', 'Ancuri', 'Pedras', 'Barroso', 'Passaré']
+    secondaryAreas: ['Conjunto Palmeiras', 'Ancuri', 'Pedras', 'Barroso', 'Passaré'],
+    latDefault: -3.83892,
+    lngDefault: -38.52265
   },
   9137: {
     cleanName: 'Mucuripe',
     primaryArea: 'Mucuripe',
-    secondaryAreas: ['Cais do Porto', 'Varjota', 'Vicente Pinzon', 'Papicu', 'Aldeota']
+    secondaryAreas: ['Cais do Porto', 'Varjota', 'Vicente Pinzon', 'Papicu', 'Aldeota'],
+    latDefault: -3.72624,
+    lngDefault: -38.48408
   },
   8869: {
     cleanName: 'Vila Velha',
     primaryArea: 'Vila Velha',
-    secondaryAreas: ['Barra do Ceará', 'Jardim Guanabara', 'Quintino Cunha', 'Antônio Bezerra', 'Cristo Redentor']
+    secondaryAreas: ['Barra do Ceará', 'Jardim Guanabara', 'Quintino Cunha', 'Antônio Bezerra', 'Cristo Redentor'],
+    latDefault: -3.71422,
+    lngDefault: -38.59703
   },
   3318: {
     cleanName: 'Dom Lustosa',
     primaryArea: 'Dom Lustosa',
-    secondaryAreas: ['Henrique Jorge', 'Pici', 'João XXIII', 'Autran Nunes', 'Bela Vista', 'Amadeu Furtado']
+    secondaryAreas: ['Henrique Jorge', 'Pici', 'João XXIII', 'Autran Nunes', 'Bela Vista', 'Amadeu Furtado'],
+    latDefault: -3.74879,
+    lngDefault: -38.58785
   }
 };
 
@@ -261,6 +285,14 @@ const STATION_BASELINES: Record<number, number> = {
 };
 
 // 2. Fórmulas de cálculo locais para robustez do serverless
+function computeDewPoint(tempC: number, rh: number): number {
+  const a = 17.27;
+  const b = 237.3;
+  const rhNorm = Math.max(rh / 100.0, 1e-5);
+  const alpha = ((a * tempC) / (b + tempC)) + Math.log(rhNorm);
+  return (b * alpha) / (a - alpha);
+}
+
 function computeIDT(tempC: number, rh: number, windSpeed: number = 0, solarRad: number = 0): number {
   const e = (rh / 100) * 6.105 * Math.exp((17.27 * tempC) / (237.7 + tempC));
   const at = tempC + 0.33 * e - 0.70 * windSpeed - 4.00;
@@ -399,9 +431,10 @@ export default async function handler(req: any, res: any) {
           ? Math.max(100, Math.min(1000, 800 * Math.sin(Math.PI * (horaFortaleza - 6) / 11)))
           : 0);
           
-      // [Módulo de Integridade]: Validação de Dados (QC)
+      // [Módulo de Integridade]: Bateria de QC OMM / INMET
       let isSpurious = false;
-      if (temp < 15 || temp > 50 || humidity < 10 || humidity > 100) {
+      const td = computeDewPoint(temp, humidity);
+      if (temp < 15.0 || temp > 45.0 || humidity <= 0.0 || humidity > 100.0 || td > (temp + 0.05)) {
         isSpurious = true;
         temp = STATION_BASELINES[dev.id] ?? 29.0;
         humidity = 70; 
@@ -416,8 +449,8 @@ export default async function handler(req: any, res: any) {
       processedStations.push({
         id: dev.id.toString(),
         name: mapping.cleanName + (isRef ? ' (Ref. Térmica)' : ''),
-        lat: parseFloat(dev.latitude) || -3.76,
-        lng: parseFloat(dev.longitude) || -38.53,
+        lat: parseFloat(dev.latitude) || mapping.latDefault,
+        lng: parseFloat(dev.longitude) || mapping.lngDefault,
         temp,
         humidity,
         windSpeed,
@@ -468,8 +501,8 @@ export default async function handler(req: any, res: any) {
       return {
         id: idStr,
         name: mapping.cleanName,
-        lat: id === 9169 ? -3.82561 : (id === 8642 ? -3.72333 : (id === 8836 ? -3.77281 : -3.76 + (hashVal - 5) * 0.015)),
-        lng: id === 9169 ? -38.48544 : (id === 8642 ? -38.53775 : (id === 8836 ? -38.55831 : -38.53 + (hashVal - 5) * 0.015)),
+        lat: mapping.latDefault,
+        lng: mapping.lngDefault,
         temp,
         humidity,
         windSpeed,
