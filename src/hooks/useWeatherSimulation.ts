@@ -6,7 +6,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { StationData, AIAnalysis } from '../types';
 import { INITIAL_STATIONS, HISTORICAL_BASELINES } from '../constants';
-import { calculateIDT, calculateICU, getStatusFromIDT } from '../lib/utils';
+import { calculateIDT, calculateICU, calculateTmrt, calculateSteadmanShadow, getStatusFromIDT } from '../lib/utils';
 import { calculateAnomaly, holtPredict } from '../lib/prediction';
 import { generateAnchoredHistory } from '../lib/history';
 import { analyzeThermalData } from '../services/geminiService';
@@ -93,9 +93,11 @@ export function useWeatherSimulation() {
       // 3. Obter temperatura da referência Messejana
       const refTemp = updated.find(s => s.isReference)?.temp ?? updated[0].temp;
 
-      // 4. Recalcular IDT (Steadman), ICU e anomalia para cada estação
+      // 4. Recalcular UTCI (IDT Principal), Tmrt, Steadman, ICU e anomalia para cada estação
       return updated.map(s => {
         const idt = calculateIDT(s.temp, s.humidity, s.windSpeed, s.solarRadiation);
+        const tmrt = calculateTmrt(s.temp, s.humidity, s.windSpeed, s.solarRadiation);
+        const idtSteadman = calculateSteadmanShadow(s.temp, s.humidity, s.windSpeed);
         const icu = calculateICU(s.temp, refTemp);
         const baseline = HISTORICAL_BASELINES[s.id] ?? 29.0;
         const avgAnomaly = calculateAnomaly(s.temp, baseline);
@@ -103,9 +105,12 @@ export function useWeatherSimulation() {
         return {
           ...s,
           idt,
+          utci: idt,
+          tmrt,
+          idtSteadman,
           icu,
           avgAnomaly,
-          status: getStatusFromIDT(s.temp),
+          status: getStatusFromIDT(idt),
         };
       });
     });
@@ -164,6 +169,8 @@ export function useWeatherSimulation() {
     const windSpeed = 2.0;
     const solarRadiation = 500;
     const idt = calculateIDT(sensor.temp, sensor.humidity, windSpeed, solarRadiation);
+    const tmrt = calculateTmrt(sensor.temp, sensor.humidity, windSpeed, solarRadiation);
+    const idtSteadman = calculateSteadmanShadow(sensor.temp, sensor.humidity, windSpeed);
     
     const newSensor: StationData = {
       ...sensor,
@@ -171,9 +178,12 @@ export function useWeatherSimulation() {
       windSpeed,
       solarRadiation,
       idt,
+      utci: idt,
+      tmrt,
+      idtSteadman,
       icu: calculateICU(sensor.temp, refTemp),
       avgAnomaly: 0,
-      status: getStatusFromIDT(sensor.temp),
+      status: getStatusFromIDT(idt),
       isIoT: true
     };
     

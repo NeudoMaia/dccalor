@@ -84,7 +84,7 @@ export const HistoricalChart: React.FC<HistoricalChartProps> = ({ stations }) =>
           if (st) {
             const hist = generateAnchoredHistory(st, 30);
             row['Temperatura Real'] = hist[29 - i].temp;
-            row['Temp. Aparente (Steadman)'] = hist[29 - i].idt;
+            row['Sensação Térmica (UTCI)'] = hist[29 - i].idt;
           }
         }
       }
@@ -109,7 +109,7 @@ export const HistoricalChart: React.FC<HistoricalChartProps> = ({ stations }) =>
         const idtPreds = idtPredictionsMap.get(selectedStationId);
         if (preds && preds[m] && idtPreds && idtPreds[m]) {
           row['Temperatura Real'] = preds[m].value;
-          row['Temp. Aparente (Steadman)'] = idtPreds[m].value;
+          row['Sensação Térmica (UTCI)'] = idtPreds[m].value;
           dateStr = preds[m].date;
         }
       }
@@ -277,9 +277,9 @@ export const HistoricalChart: React.FC<HistoricalChartProps> = ({ stations }) =>
                 />
                 <Area 
                   key="idt"
-                  name="Temp. Aparente (Steadman)"
+                  name="Sensação Térmica (UTCI)"
                   type="monotone" 
-                  dataKey="Temp. Aparente (Steadman)" 
+                  dataKey="Sensação Térmica (UTCI)" 
                   stroke="#ef4444" 
                   strokeWidth={3}
                   fillOpacity={1} 

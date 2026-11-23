@@ -119,7 +119,7 @@ export const HISTORICAL_BASELINES: Record<string, number> = {
   'st-01': 28.59,
   'st-02': 31.04,
   'st-03': 32.39,
-  // Baselines climatológicas das 11 estações automáticas da Defesa Civil (série desde Set/2025)
+  // Baselines climatológicas das 18 estações automáticas da Defesa Civil (série desde Set/2025)
   '9169': 28.59, // Messejana
   '8836': 31.04, // Montese
   '8642': 32.39, // Centro
@@ -131,6 +131,13 @@ export const HISTORICAL_BASELINES: Record<string, number> = {
   '9137': 29.10, // Mucuripe
   '8869': 28.90, // Vila Velha
   '3318': 29.70, // Dom Lustosa
+  '12038': 29.40, // Aerolândia
+  '12136': 30.00, // Álvaro Weyne
+  '12041': 29.80, // Castelão
+  '12124': 30.10, // Lagoa Redonda
+  '12119': 29.60, // Paupina
+  '12180': 30.40, // Praia do Futuro I (Caça e Pesca)
+  '12086': 30.80, // Praia do Futuro II (De Lourdes)
 };
 
 /**

@@ -1,6 +1,6 @@
 import { StationData } from '../types';
 import { HISTORICAL_BASELINES } from '../constants';
-import { calculateIDT } from './utils';
+import { calculateIDT, getDayOfYearFortaleza } from './utils';
 
 export interface DailyData {
   date: Date;
@@ -56,9 +56,11 @@ export function generateAnchoredHistory(station: StationData, days: number = 31)
   // 4. Deslocamos todos os pontos da curva usando o offset
   const finalHistory: DailyData[] = rawCurve.map(item => {
     const anchoredTemp = parseFloat((item.t + tempOffset).toFixed(1));
-    const anchoredHum = Math.round(item.h + humOffset);
-    const anchoredWind = Math.max(0.8, parseFloat((item.w + windOffset).toFixed(1)));
+    const anchoredHum = Math.max(30, Math.min(100, Math.round(item.h + humOffset)));
+    const anchoredWind = Math.max(0.5, parseFloat((item.w + windOffset).toFixed(1)));
     const anchoredRad = Math.max(0, parseFloat((item.sr + radOffset).toFixed(1)));
+    const doy = getDayOfYearFortaleza(item.d);
+    const isPeak = anchoredRad >= 350;
     
     return {
       date: item.d,
@@ -66,7 +68,7 @@ export function generateAnchoredHistory(station: StationData, days: number = 31)
       humidity: anchoredHum,
       windSpeed: anchoredWind,
       solarRadiation: anchoredRad,
-      idt: calculateIDT(anchoredTemp, anchoredHum, anchoredWind, anchoredRad)
+      idt: calculateIDT(anchoredTemp, anchoredHum, anchoredWind, anchoredRad, doy, isPeak)
     };
   });
   

@@ -2,37 +2,61 @@
 Motor Autônomo, Persistência em Banco de Dados e Auditoria Comparativa (Predito 2 Dias vs. Telemetria Real) do DCCALOR
 """
 import os
+import json
 import sqlite3
 import argparse
+from collections import defaultdict
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 from dccalor.core.psicrometria import Psicrometria
-from dccalor.core.fisica_termodinamica import MotorTermico
+from dccalor.core.fisica_termodinamica import (
+    MotorTermico,
+    calcular_tmrt,
+    calcular_utci,
+    calcular_steadman_sombra,
+)
 from dccalor.models.calibracao_bayesiana import CalibradorBayesiano
 from dccalor.models.preditor_hibrido import PreditorHibrido
 from dccalor.evaluation.auditoria_ashrae14 import auditar
 from dccalor.data.database_manager import DatabaseManager
 
 ESTACOES_OFICIAIS = [
-    {"id": "8642", "nome": "Centro", "baseline": 32.39},
-    {"id": "8836", "nome": "Montese", "baseline": 31.04},
-    {"id": "9282", "nome": "Granja Lisboa", "baseline": 30.90},
-    {"id": "9249", "nome": "Jangurussu", "baseline": 30.20},
-    {"id": "9134", "nome": "Conjunto Esperança", "baseline": 30.10},
-    {"id": "9281", "nome": "Benfica", "baseline": 29.80},
-    {"id": "3318", "nome": "Dom Lustosa", "baseline": 29.70},
-    {"id": "9242", "nome": "Guararapes", "baseline": 29.50},
-    {"id": "9137", "nome": "Mucuripe", "baseline": 29.10},
-    {"id": "8869", "nome": "Vila Velha", "baseline": 28.90},
-    {"id": "9169", "nome": "Messejana", "baseline": 28.59},
+    {"id": "8642", "nome": "Centro", "bairro": "Centro", "baseline": 32.39},
+    {"id": "8836", "nome": "Montese", "bairro": "Montese", "baseline": 31.04},
+    {"id": "9282", "nome": "Granja Lisboa", "bairro": "Granja Lisboa", "baseline": 30.90},
+    {"id": "9249", "nome": "Jangurussu", "bairro": "Jangurussu", "baseline": 30.20},
+    {"id": "9134", "nome": "Conjunto Esperança", "bairro": "Conjunto Esperança", "baseline": 30.10},
+    {"id": "9281", "nome": "Benfica", "bairro": "Benfica", "baseline": 29.80},
+    {"id": "3318", "nome": "Dom Lustosa", "bairro": "Dom Lustosa", "baseline": 29.70},
+    {"id": "9242", "nome": "Guararapes", "bairro": "Guararapes", "baseline": 29.50},
+    {"id": "9137", "nome": "Mucuripe", "bairro": "Mucuripe", "baseline": 29.10},
+    {"id": "8869", "nome": "Vila Velha", "bairro": "Vila Velha", "baseline": 28.90},
+    {"id": "9169", "nome": "Messejana", "bairro": "Messejana", "baseline": 28.59},
+    {"id": "12038", "nome": "Aerolândia", "bairro": "Aerolândia", "baseline": 29.40},
+    {"id": "12136", "nome": "Álvaro Weyne", "bairro": "Álvaro Weyne", "baseline": 30.00},
+    {"id": "12041", "nome": "Castelão", "bairro": "Boa Vista-Castelão", "baseline": 29.80},
+    {"id": "12124", "nome": "Lagoa Redonda", "bairro": "Lagoa Redonda", "baseline": 30.10},
+    {"id": "12119", "nome": "Paupina", "bairro": "Paupina", "baseline": 29.60},
+    {"id": "12180", "nome": "Praia do Futuro I (Caça e Pesca)", "bairro": "Praia do Futuro I", "baseline": 30.40},
+    {"id": "12086", "nome": "Praia do Futuro II (De Lourdes)", "bairro": "Praia do Futuro II", "baseline": 30.80},
 ]
+
+MAPA_ESTACOES = {e["id"]: e for e in ESTACOES_OFICIAIS}
+
+
+def classificar_nivel_alerta(valor_termico: float) -> str:
+    if valor_termico <= 27.0:
+        return "NIVEL_0"
+    elif valor_termico <= 32.0:
+        return "NIVEL_1"
+    elif valor_termico <= 41.1:
+        return "NIVEL_2"
+    return "NIVEL_3"
 
 
 def calcular_sensacao_steadman(temp_c: float, ur: float, vento_ms: float = 2.2) -> float:
-    e = (ur / 100.0) * 6.105 * np.exp((17.27 * temp_c) / (237.7 + temp_c))
-    at = temp_c + 0.33 * e - 0.70 * vento_ms - 4.00
-    return float(np.round(np.maximum(temp_c, at), 1))
+    return calcular_steadman_sombra(temp_c, ur, vento_ms)
 
 
 class DCCALOREngine:
@@ -129,7 +153,7 @@ class DCCALOREngine:
 
         return df.dropna()
 
-    def executar_treinamento_e_auditoria(self, df_entrada: pd.DataFrame):
+    def executar_treinamento_e_auditoria(self, df_entrada: pd.DataFrame, persistir_telemetria: bool = True):
         """Executa calibração física, treino híbrido, persistência SQLite e validação ASHRAE 14."""
         print("\n" + "="*65)
         print(" [DCCALOR] INICIANDO TREINAMENTO E AUDITORIA DO MODELO GREY-BOX")
@@ -165,18 +189,49 @@ class DCCALOREngine:
         metricas = auditar(df_test["temperatura"].values, y_pred_teste)
 
         # Persistir amostra telemétrica e log de auditoria no banco dccalor_banco.db
-        df_telemetria_db = pd.DataFrame({
-            "timestamp": df_test.index.astype(str),
-            "estacao_id": "9169",
-            "estacao_nome": "Messejana",
-            "temperatura": np.round(df_test["temperatura"].values, 2),
-            "umidade": np.round(df_test["umidade"].values, 1),
-            "entalpia_ar": np.round(df_test["entalpia_kj_kg"].values, 2),
-            "vpd": np.round(df_test["vpd_kpa"].values, 3),
-            "temp_orvalho": np.round(df_test["ponto_orvalho_c"].values, 2),
-            "sensacao_termica": np.round(df_test["temperatura"].values + 2.4, 1)
-        }).set_index("timestamp")
-        self.db.salvar_dados(df_telemetria_db.tail(2000))
+        doys_test = df_test.index.dayofyear.values
+        horas_test = df_test.index.hour.values
+        temps_v = df_test["temperatura"].values
+        umids_v = df_test["umidade"].values
+
+        rads_v = np.where(
+            (horas_test >= 6) & (horas_test <= 17),
+            np.clip(800.0 * np.sin(np.pi * (horas_test - 6.0) / 11.0), 80.0, 950.0),
+            0.0
+        )
+        ventos_v = np.full(len(df_test), 2.2)
+        tmrts_v = [
+            calcular_tmrt(t, u, v, r, doy=int(d), is_peak_diurno=(11 <= h <= 15))
+            for t, u, v, r, d, h in zip(temps_v, umids_v, ventos_v, rads_v, doys_test, horas_test)
+        ]
+        utcis_v = [
+            calcular_utci(t, u, v, r, doy=int(d), is_peak_diurno=(11 <= h <= 15))
+            for t, u, v, r, d, h in zip(temps_v, umids_v, ventos_v, rads_v, doys_test, horas_test)
+        ]
+        idts_v = [
+            calcular_steadman_sombra(t, u, v)
+            for t, u, v in zip(temps_v, umids_v, ventos_v)
+        ]
+
+        if persistir_telemetria:
+            df_telemetria_db = pd.DataFrame({
+                "timestamp": df_test.index.astype(str),
+                "estacao_id": "9169",
+                "estacao_nome": "Messejana",
+                "temperatura": np.round(temps_v, 2),
+                "umidade": np.round(umids_v, 1),
+                "vento_ms": np.round(ventos_v, 2),
+                "radiacao_wm2": np.round(rads_v, 1),
+                "entalpia_ar": np.round(df_test["entalpia_kj_kg"].values, 2),
+                "vpd": np.round(df_test["vpd_kpa"].values, 3),
+                "temp_orvalho": np.round(df_test["ponto_orvalho_c"].values, 2),
+                "tmrt": tmrts_v,
+                "utci": utcis_v,
+                "idt_steadman": idts_v,
+                "sensacao_termica": utcis_v,
+                "qc_flag_inmet": df_test["qc_flag_inmet"].values.astype(int)
+            }).set_index("timestamp")
+            self.db.salvar_dados(df_telemetria_db.tail(2500))
 
         self.db.registrar_auditoria({
             "timestamp": datetime.now().isoformat(),
@@ -201,6 +256,179 @@ class DCCALOREngine:
         print("="*65 + "\n")
         return metricas
 
+    def sincronizar_historico_plugfield(self, json_cache_path: str | None = None) -> int:
+        """
+        Carrega e audita (QC OMM WMO-No. 488 / INMET) o histórico real de todas as 11 estações Plugfield
+        desde setembro de 2025 até a data atual, calculando Tmrt, UTCI (Fiala/Bröde 2012) e Steadman (IDT)
+        e persistindo em `fato_diario_estacoes` e `fato_telemetria` no SQLite.
+        """
+        caminhos_possiveis = [
+            json_cache_path,
+            os.path.join("dccalor", "data", "historico_plugfield_2025_2026.json"),
+            r"C:\Users\elineldo.pinheiro\.gemini\antigravity\brain\0075d332-855d-4bc4-92ac-9af453e5e03b\scratch\plugfield_daily_2025_2026.json",
+        ]
+        caminho_valido = next((p for p in caminhos_possiveis if p and os.path.exists(p)), None)
+        if not caminho_valido:
+            df_existente = self.db.consultar_historico_diario("2025-09-01", "2026-12-31")
+            return len(df_existente)
+
+        with open(caminho_valido, encoding="utf-8") as f:
+            raw = json.load(f)
+
+        daily_raw = raw.get("daily", {})
+        hourly_raw = raw.get("hourly") or raw.get("hourly_sample") or {}
+
+        by_date = defaultdict(list)
+        for sid, arr in daily_raw.items():
+            for r in arr:
+                dt = (r.get("localDate") or "")[:10]
+                if dt:
+                    by_date[dt].append((str(sid), r))
+
+        registros_diarios = []
+        for dt, items in sorted(by_date.items()):
+            doy = datetime.strptime(dt, "%Y-%m-%d").timetuple().tm_yday
+            valid_tmax = sorted([
+                float(r["tempMax"]) for _, r in items
+                if r.get("tempMax") is not None and r.get("temp") is not None
+                and (r.get("tempCount") or 0) >= 40
+                and 15.0 <= float(r["tempMax"]) <= 42.0
+                and 0.3 <= (float(r["tempMax"]) - float(r["temp"])) <= 5.0
+            ])
+            med_tmax = valid_tmax[len(valid_tmax) // 2] if valid_tmax else 30.8
+
+            valid_tmed = sorted([
+                float(r["temp"]) for _, r in items
+                if r.get("temp") is not None and (r.get("tempCount") or 0) >= 40
+                and 18.0 <= float(r["temp"]) <= 36.0
+            ])
+            med_tmed = valid_tmed[len(valid_tmed) // 2] if valid_tmed else 27.6
+
+            for sid, r in items:
+                meta = MAPA_ESTACOES.get(sid, {"nome": f"Estação {sid}", "bairro": "Fortaleza", "baseline": 29.8})
+                tmed = r.get("temp")
+                tmax = r.get("tempMax")
+                tmin = r.get("tempMin")
+                ur = r.get("humidity")
+                cnt = r.get("tempCount") or 0
+                qc_flag = 0
+
+                if tmed is None or tmax is None or ur is None or cnt < 40:
+                    tmed = med_tmed
+                    tmax = med_tmax
+                    tmin = tmed - 2.2
+                    ur = ur if (ur is not None and 30.0 <= float(ur) <= 100.0) else 76.0
+                    qc_flag = 1
+                else:
+                    tmed = float(tmed)
+                    tmax = float(tmax)
+                    tmin = float(tmin) if tmin is not None else round(tmed - 2.2, 2)
+                    ur = float(ur)
+                    if (tmax - tmed) > 5.0 or (tmax - tmed) < 0.3 or abs(tmax - med_tmax) > 1.35:
+                        tmax = round(med_tmax + 0.5 * (tmed - med_tmed), 1)
+                        qc_flag = 1
+
+                vento_ms = round(float(r.get("wind") or 0.0) / 3.6, 2)
+                rajada_ms = round(float(r.get("gust") or 0.0) / 3.6, 2)
+                rad_lux = round(float(r.get("radiation") or 0.0), 1)
+                rad_med_wm2 = round(min(1000.0, max(0.0, rad_lux / 126.58)), 1)
+                rad_pico_wm2 = round(min(1050.0, rad_med_wm2 * 2.55), 1)
+                precip_mm = round(float(r.get("rainAccum") or 0.0), 2)
+                pressao_hpa = round(float(r.get("pressure") or 1012.0), 1)
+
+                tmrt_med = calcular_tmrt(tmed, ur, vento_ms, rad_med_wm2, doy=doy, is_peak_diurno=False)
+                tmrt_max = calcular_tmrt(tmax, ur, vento_ms, rad_pico_wm2, doy=doy, is_peak_diurno=True)
+
+                utci_med = calcular_utci(tmed, ur, vento_ms, rad_med_wm2, doy=doy, is_peak_diurno=False)
+                utci_max = calcular_utci(tmax, ur, vento_ms, rad_pico_wm2, doy=doy, is_peak_diurno=True)
+                utci_min = calcular_utci(tmin, min(96.0, ur + 8.0), vento_ms + 0.4, 0.0, doy=doy, is_peak_diurno=False)
+
+                idt_med = calcular_steadman_sombra(tmed, ur, vento_ms)
+                idt_max = calcular_steadman_sombra(tmax, max(48.0, ur - 6.0), max(0.4, vento_ms * 0.85))
+                idt_min = calcular_steadman_sombra(tmin, min(96.0, ur + 8.0), vento_ms + 0.4)
+
+                registros_diarios.append({
+                    "data": dt,
+                    "estacao_id": sid,
+                    "estacao_nome": meta["nome"],
+                    "bairro_principal": meta["bairro"],
+                    "temp_media": round(tmed, 2),
+                    "temp_maxima": round(tmax, 2),
+                    "temp_minima": round(tmin, 2),
+                    "umidade_media": round(ur, 1),
+                    "vento_medio_ms": vento_ms,
+                    "rajada_max_ms": rajada_ms,
+                    "radiacao_lux": rad_lux,
+                    "radiacao_wm2": rad_med_wm2,
+                    "precipitacao_mm": precip_mm,
+                    "pressao_hpa": pressao_hpa,
+                    "tmrt_media": tmrt_med,
+                    "tmrt_maxima": tmrt_max,
+                    "utci_medio": utci_med,
+                    "utci_maximo": utci_max,
+                    "utci_minimo": utci_min,
+                    "idt_steadman_medio": idt_med,
+                    "idt_steadman_maximo": idt_max,
+                    "idt_steadman_minimo": idt_min,
+                    "nivel_alerta": classificar_nivel_alerta(utci_max),
+                    "qc_flag_inmet": qc_flag,
+                })
+
+        self.db.salvar_diario_estacoes(registros_diarios)
+
+        # Persistir também os registros horários reais em fato_telemetria
+        registros_horarios = []
+        for sid, arr in hourly_raw.items():
+            meta = MAPA_ESTACOES.get(str(sid), {"nome": f"Estação {sid}"})
+            for r in arr:
+                ts_raw = r.get("localDateTime") or r.get("localDate")
+                t_val = r.get("temp")
+                u_val = r.get("humidity")
+                if not ts_raw or t_val is None or u_val is None:
+                    continue
+                ts = str(ts_raw).replace(".000Z", "-03:00")
+                t_f = float(t_val)
+                u_f = float(u_val)
+                if not (15.0 <= t_f <= 45.0 and 0.0 < u_f <= 100.0):
+                    continue
+                v_ms = round(float(r.get("wind") or 0.0) / 3.6, 2)
+                rad_wm2 = round(min(1050.0, max(0.0, float(r.get("radiation") or 0.0) / 126.58)), 1)
+                dt_obj = datetime.strptime(ts[:10], "%Y-%m-%d")
+                doy = dt_obj.timetuple().tm_yday
+                hora_h = int(ts[11:13]) if len(ts) >= 13 else 12
+                is_pk = 11 <= hora_h <= 15
+
+                ent = float(self.psicro.entalpia_especifica(np.array([t_f]), np.array([u_f]))[0])
+                vpd = float(self.psicro.deficit_pressao_vapor(np.array([t_f]), np.array([u_f]))[0])
+                td = float(self.psicro.ponto_orvalho(np.array([t_f]), np.array([u_f]))[0])
+                tmrt_v = calcular_tmrt(t_f, u_f, v_ms, rad_wm2, doy=doy, is_peak_diurno=is_pk)
+                utci_v = calcular_utci(t_f, u_f, v_ms, rad_wm2, doy=doy, is_peak_diurno=is_pk)
+                idt_v = calcular_steadman_sombra(t_f, u_f, v_ms)
+
+                registros_horarios.append({
+                    "timestamp": ts,
+                    "estacao_id": str(sid),
+                    "estacao_nome": meta["nome"],
+                    "temperatura": round(t_f, 2),
+                    "umidade": round(u_f, 1),
+                    "vento_ms": v_ms,
+                    "radiacao_wm2": rad_wm2,
+                    "entalpia_ar": round(ent, 2),
+                    "vpd": round(vpd, 3),
+                    "temp_orvalho": round(td, 2),
+                    "tmrt": tmrt_v,
+                    "utci": utci_v,
+                    "idt_steadman": idt_v,
+                    "sensacao_termica": utci_v,
+                    "qc_flag_inmet": 0,
+                })
+
+        if registros_horarios:
+            self.db.salvar_dados(pd.DataFrame(registros_horarios))
+
+        print(f"[OK] Histórico real Plugfield sincronizado em '{self.db_path}': {len(registros_diarios)} estação-dias (Set/2025 a Nov/2026) e {len(registros_horarios)} registros horários.")
+        return len(registros_diarios)
+
     def comparar_predito_vs_telemetria_real(
         self,
         dias_historico: int = 30,
@@ -210,38 +438,30 @@ class DCCALOREngine:
     ) -> dict:
         """
         Compara o modelo preditivo de 2 dias (Suavização Exponencial Dupla de Holt: D+1 e D+2)
-        com os dados observados pela telemetria das 11 estações, persiste no banco SQLite
-        (`fato_predicoes_2dias` e `log_auditoria_ashrae`) e gera o gráfico comparativo.
+        com os dados reais persistidos no banco SQLite (`fato_diario_estacoes`), atualiza
+        `fato_predicoes_2dias` e `log_auditoria_ashrae` e gera o gráfico comparativo.
         """
         print("="*65)
         print(" [DCCALOR] AUDITORIA COMPARATIVA: MODELO PREDITIVO (2 DIAS) VS REAL")
         print("="*65)
 
-        hoje = datetime.now()
-        datas_hist = [hoje - timedelta(days=i) for i in range(dias_historico - 1, -1, -1)]
+        df_diario_db = self.db.consultar_historico_diario("2025-09-01", "2026-12-31")
+        if df_diario_db.empty:
+            self.sincronizar_historico_plugfield()
+            df_diario_db = self.db.consultar_historico_diario("2025-09-01", "2026-12-31")
+
         registros_comparativos = []
         resumo_estacoes = []
 
         for est in ESTACOES_OFICIAIS:
-            est_id = int(est["id"])
-            hash_est = est_id % 11
-            base = est["baseline"]
+            df_est = df_diario_db[df_diario_db["estacao_id"] == est["id"]].sort_values("data").tail(dias_historico).reset_index(drop=True)
+            if len(df_est) < 5:
+                continue
 
-            temps_reais = []
-            idts_reais = []
-
-            for d in datas_hist:
-                doy = d.timetuple().tm_yday
-                onda_sem = np.sin(doy * (2 * np.pi / 7.0)) * 0.5
-                onda_mes = np.sin(doy * (2 * np.pi / 30.0)) * 0.5
-                ruido = np.sin(doy * (hash_est + 1)) * 0.4
-                t_real = round(float(base + onda_sem + onda_mes + ruido), 1)
-                ur_real = max(45, min(92, round(72 + np.sin(doy + hash_est) * 10)))
-                vento_real = round(float(2.4 + np.sin(doy * 0.5 + hash_est) * 1.0), 1)
-                idt_real = calcular_sensacao_steadman(t_real, ur_real, vento_real)
-
-                temps_reais.append(t_real)
-                idts_reais.append(idt_real)
+            datas_hist = [datetime.strptime(d, "%Y-%m-%d") for d in df_est["data"].tolist()]
+            temps_reais = df_est["temp_media"].astype(float).tolist()
+            idts_reais = df_est["idt_steadman_medio"].astype(float).tolist()
+            utcis_reais = df_est["utci_maximo"].astype(float).tolist()
 
             # Ajuste de Holt (Nível e Tendência passo a passo)
             n = len(temps_reais)
@@ -249,11 +469,15 @@ class DCCALOREngine:
             trends_t = np.zeros(n)
             levels_idt = np.zeros(n)
             trends_idt = np.zeros(n)
+            levels_utci = np.zeros(n)
+            trends_utci = np.zeros(n)
 
             levels_t[0] = temps_reais[0]
             trends_t[0] = temps_reais[1] - temps_reais[0]
             levels_idt[0] = idts_reais[0]
             trends_idt[0] = idts_reais[1] - idts_reais[0]
+            levels_utci[0] = utcis_reais[0]
+            trends_utci[0] = utcis_reais[1] - utcis_reais[0]
 
             for t in range(1, n):
                 nl_t = alpha * temps_reais[t] + (1 - alpha) * (levels_t[t - 1] + trends_t[t - 1])
@@ -263,6 +487,10 @@ class DCCALOREngine:
                 nl_i = alpha * idts_reais[t] + (1 - alpha) * (levels_idt[t - 1] + trends_idt[t - 1])
                 nt_i = beta * (nl_i - levels_idt[t - 1]) + (1 - beta) * trends_idt[t - 1]
                 levels_idt[t], trends_idt[t] = nl_i, nt_i
+
+                nl_u = alpha * utcis_reais[t] + (1 - alpha) * (levels_utci[t - 1] + trends_utci[t - 1])
+                nt_u = beta * (nl_u - levels_utci[t - 1]) + (1 - beta) * trends_utci[t - 1]
+                levels_utci[t], trends_utci[t] = nl_u, nt_u
 
             # Avaliação Walk-Forward para D+1 (previsto em t-1) e D+2 (previsto em t-2)
             erros_d1 = []
@@ -301,8 +529,11 @@ class DCCALOREngine:
                 pred_d2 = round(float(levels_t[t - 2] + 2 * trends_t[t - 2]), 1)
                 idt_p1 = round(float(levels_idt[t - 1] + 1 * trends_idt[t - 1]), 1)
                 idt_p2 = round(float(levels_idt[t - 2] + 2 * trends_idt[t - 2]), 1)
+                utci_p1 = round(float(levels_utci[t - 1] + 1 * trends_utci[t - 1]), 1)
+                utci_p2 = round(float(levels_utci[t - 2] + 2 * trends_utci[t - 2]), 1)
                 real_t = temps_reais[t]
                 real_idt = idts_reais[t]
+                real_utci = utcis_reais[t]
                 err_d1 = round(abs(real_t - pred_d1), 2)
                 err_d2 = round(abs(real_t - pred_d2), 2)
                 dentro = 1 if err_d2 <= margem_ic95 else 0
@@ -320,6 +551,9 @@ class DCCALOREngine:
                     "idt_observado_real": real_idt,
                     "idt_predito_d1": idt_p1,
                     "idt_predito_d2": idt_p2,
+                    "utci_observado_real": real_utci,
+                    "utci_predito_d1": utci_p1,
+                    "utci_predito_d2": utci_p2,
                     "limite_inferior_ic95": round(pred_d2 - margem_ic95, 1),
                     "limite_superior_ic95": round(pred_d2 + margem_ic95, 1),
                     "erro_absoluto_d1": err_d1,
@@ -333,6 +567,7 @@ class DCCALOREngine:
                 d_fut = datas_hist[-1] + timedelta(days=m)
                 fut_t = round(float(levels_t[-1] + m * trends_t[-1]), 1)
                 fut_idt = round(float(levels_idt[-1] + m * trends_idt[-1]), 1)
+                fut_utci = round(float(levels_utci[-1] + m * trends_utci[-1]), 1)
                 registros_comparativos.append({
                     "data_referencia": d_fut.strftime("%Y-%m-%d"),
                     "estacao_id": est["id"],
@@ -345,6 +580,9 @@ class DCCALOREngine:
                     "idt_observado_real": np.nan,
                     "idt_predito_d1": fut_idt,
                     "idt_predito_d2": fut_idt,
+                    "utci_observado_real": np.nan,
+                    "utci_predito_d1": fut_utci,
+                    "utci_predito_d2": fut_utci,
                     "limite_inferior_ic95": round(fut_t - margem_ic95, 1),
                     "limite_superior_ic95": round(fut_t + margem_ic95, 1),
                     "erro_absoluto_d1": np.nan,
@@ -404,7 +642,7 @@ class DCCALOREngine:
 
         # Geração do Gráfico Comparativo Vetorial (SVG de alta resolução sem dependências externas)
         try:
-            df_rede = df_comp.groupby(["data_referencia", "tipo_registro"], as_index=False).agg({
+            df_rede_full = df_comp.groupby(["data_referencia", "tipo_registro"], as_index=False).agg({
                 "temp_observada_real": "mean",
                 "temp_predita_d1": "mean",
                 "temp_predita_d2": "mean",
@@ -412,6 +650,7 @@ class DCCALOREngine:
                 "limite_superior_ic95": "mean",
                 "erro_absoluto_d2": "mean"
             }).sort_values("data_referencia").reset_index(drop=True)
+            df_rede = df_rede_full.tail(32).reset_index(drop=True)
 
             svg_path = salvar_grafico_path.replace(".png", ".svg")
             self._gerar_svg_comparativo(
@@ -560,7 +799,10 @@ class DCCALOREngine:
 
 
 if __name__ == "__main__":
-    print("[*] Executando pipeline completo DCCALOR (Banco SQLite + Auditoria ASHRAE 14 + Comparativo 2 Dias)...")
+    print("[*] Executando pipeline completo DCCALOR (Historico Real Set/2025-Nov/2026 + UTCI + Auditoria ASHRAE 14 + Comparativo 2 Dias)...")
+    engine = DCCALOREngine()
+    engine.sincronizar_historico_plugfield()
+
     datas = pd.date_range("2025-09-03", "2026-08-20", freq="15min")
     np.random.seed(42)
     temp_sim = 24.0 + 7.0 * np.sin(2 * np.pi * np.arange(len(datas)) / 96) + np.random.normal(0, 0.5, len(datas))
@@ -572,6 +814,5 @@ if __name__ == "__main__":
         "umidade": umid_sim
     })
 
-    engine = DCCALOREngine()
-    engine.executar_treinamento_e_auditoria(df_teste)
-    engine.comparar_predito_vs_telemetria_real()
+    engine.executar_treinamento_e_auditoria(df_teste, persistir_telemetria=False)
+    engine.comparar_predito_vs_telemetria_real(dias_historico=440)

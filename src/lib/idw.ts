@@ -77,7 +77,7 @@ export const FORTALEZA_BOUNDS = {
   minLat: -3.88,
   maxLat: -3.68,
   minLng: -38.63,
-  maxLng: -38.43
+  maxLng: -38.41
 };
 
 /**

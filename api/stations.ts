@@ -1,3 +1,10 @@
+import {
+  calcularTmrtObservatorio,
+  calcularUTCIObservatorio,
+  calcularSensacaoSteadman,
+  obterDiaJulianoFortaleza,
+} from './observatorioService.js';
+
 interface StationData {
   id: string;
   name: string;
@@ -8,6 +15,9 @@ interface StationData {
   windSpeed: number;
   solarRadiation: number;
   idt: number;
+  utci?: number;
+  tmrt?: number;
+  idtSteadman?: number;
   icu: number;
   avgAnomaly: number;
   status: string;
@@ -182,7 +192,7 @@ function auditarPacoteIoTPlugfield(stationId: string, rawMeasurementTime?: strin
   };
 }
 
-// 1. Static Neighborhood mappings and official coordinates for the 11 Defesa Civil weather stations (Tabela 5)
+// 1. Static Neighborhood mappings and official coordinates for the 18 Defesa Civil weather stations
 const STATION_MAPPINGS: Record<number, {
   cleanName: string;
   primaryArea: string;
@@ -193,7 +203,7 @@ const STATION_MAPPINGS: Record<number, {
   9169: {
     cleanName: 'Messejana',
     primaryArea: 'Messejana',
-    secondaryAreas: ['Cambeba', 'Paupina', 'Lagoa Redonda', 'Curió', 'Guajeru', 'José de Alencar', 'Coaçu'],
+    secondaryAreas: ['Cambeba', 'Curió', 'Guajeru', 'José de Alencar', 'Coaçu'],
     latDefault: -3.82558,
     lngDefault: -38.48523
   },
@@ -266,6 +276,55 @@ const STATION_MAPPINGS: Record<number, {
     secondaryAreas: ['Henrique Jorge', 'Pici', 'João XXIII', 'Autran Nunes', 'Bela Vista', 'Amadeu Furtado'],
     latDefault: -3.74879,
     lngDefault: -38.58785
+  },
+  12038: {
+    cleanName: 'Aerolândia',
+    primaryArea: 'Aerolândia',
+    secondaryAreas: ['Alto da Balança', 'São João do Tauape', 'Salinas', 'Dionísio Torres', 'Jardim das Oliveiras', 'Joaquim Távora'],
+    latDefault: -3.76474,
+    lngDefault: -38.50987
+  },
+  12136: {
+    cleanName: 'Álvaro Weyne',
+    primaryArea: 'Álvaro Weyne',
+    secondaryAreas: ['Floresta', 'Ellery', 'Presidente Kennedy', 'Jardim Iracema', 'Cristo Redentor', 'Carlito Pamplona'],
+    latDefault: -3.71690,
+    lngDefault: -38.57140
+  },
+  12041: {
+    cleanName: 'Castelão',
+    primaryArea: 'Boa Vista-Castelão',
+    secondaryAreas: ['Barroso', 'Cajazeiras', 'Passaré', 'Dias Macêdo', 'Parque Iracema', 'Cidade dos Funcionários'],
+    latDefault: -3.80985,
+    lngDefault: -38.51640
+  },
+  12124: {
+    cleanName: 'Lagoa Redonda',
+    primaryArea: 'Lagoa Redonda',
+    secondaryAreas: ['José de Alencar', 'Curió', 'Sapiranga-Coité', 'Guajeru', 'Coaçu', 'Sabiaguaba'],
+    latDefault: -3.82000,
+    lngDefault: -38.45237
+  },
+  12119: {
+    cleanName: 'Paupina',
+    primaryArea: 'Paupina',
+    secondaryAreas: ['São Bento', 'Parque Santa Maria', 'Coaçu', 'Ancuri', 'Guajeru', 'Pedras'],
+    latDefault: -3.85719,
+    lngDefault: -38.48869
+  },
+  12180: {
+    cleanName: 'Praia do Futuro I (Caça e Pesca)',
+    primaryArea: 'Praia do Futuro I',
+    secondaryAreas: ['Caça e Pesca', 'De Lourdes', 'Papicu', 'Vicente Pinzón', 'Cidade 2000', 'Manuel Dias Branco'],
+    latDefault: -3.74479,
+    lngDefault: -38.45430
+  },
+  12086: {
+    cleanName: 'Praia do Futuro II (De Lourdes)',
+    primaryArea: 'Praia do Futuro II',
+    secondaryAreas: ['De Lourdes', 'Manuel Dias Branco', 'Edson Queiroz', 'Cidade 2000', 'Sabiaguaba'],
+    latDefault: -3.76515,
+    lngDefault: -38.44077
   }
 };
 
@@ -281,8 +340,24 @@ const STATION_BASELINES: Record<number, number> = {
   9249: 30.2,
   9137: 29.1,
   8869: 28.9,
-  3318: 29.7
+  3318: 29.7,
+  12038: 29.4, // Aerolândia
+  12136: 30.0, // Álvaro Weyne
+  12041: 29.8, // Castelão
+  12124: 30.1, // Lagoa Redonda
+  12119: 29.6, // Paupina
+  12180: 30.4, // Praia do Futuro I (Caça e Pesca)
+  12086: 30.8  // Praia do Futuro II (De Lourdes)
 };
+
+function validarCoordenadaFortaleza(rawLat: any, rawLng: any, latDefault: number, lngDefault: number): { lat: number; lng: number } {
+  const lat = parseFloat(rawLat);
+  const lng = parseFloat(rawLng);
+  if (!isNaN(lat) && !isNaN(lng) && lat >= -3.95 && lat <= -3.65 && lng >= -38.70 && lng <= -38.38) {
+    return { lat, lng };
+  }
+  return { lat: latDefault, lng: lngDefault };
+}
 
 // 2. Fórmulas de cálculo locais para robustez do serverless
 function computeDewPoint(tempC: number, rh: number): number {
@@ -293,10 +368,20 @@ function computeDewPoint(tempC: number, rh: number): number {
   return (b * alpha) / (a - alpha);
 }
 
-function computeIDT(tempC: number, rh: number, windSpeed: number = 0, solarRad: number = 0): number {
-  const e = (rh / 100) * 6.105 * Math.exp((17.27 * tempC) / (237.7 + tempC));
-  const at = tempC + 0.33 * e - 0.70 * windSpeed - 4.00;
-  return parseFloat(Math.max(tempC, at).toFixed(1));
+function computeIDT(
+  tempC: number,
+  rh: number,
+  windSpeed: number = 0,
+  solarRad: number = 0,
+  dateISO?: string,
+  horaLocal?: number
+): { utci: number; tmrt: number; steadman: number } {
+  const doy = dateISO ? obterDiaJulianoFortaleza(dateISO.slice(0, 10)) : 180;
+  const isPeak = (horaLocal !== undefined && horaLocal >= 11 && horaLocal <= 15 && solarRad >= 250) || solarRad >= 400;
+  const tmrt = calcularTmrtObservatorio(tempC, rh, windSpeed, solarRad, doy, isPeak);
+  const utci = calcularUTCIObservatorio(tempC, rh, windSpeed, solarRad, doy, isPeak);
+  const steadman = calcularSensacaoSteadman(tempC, rh, windSpeed);
+  return { utci, tmrt, steadman };
 }
 
 function computeICU(temp: number, refTemp: number): number {
@@ -375,9 +460,9 @@ export default async function handler(req: any, res: any) {
     let minTempId: number | null = null;
 
     for (const dev of rawDevices) {
-      if (STATION_MAPPINGS[dev.id]) {
-        const t = dev.dashboard?.temp ?? 28.0;
-        if (t < minTemp) {
+      if (STATION_MAPPINGS[dev.id] && typeof dev.dashboard?.temp === 'number') {
+        const t = dev.dashboard.temp;
+        if (t >= 15.0 && t <= 45.0 && t < minTemp) {
           minTemp = t;
           minTempId = dev.id;
         }
@@ -440,22 +525,34 @@ export default async function handler(req: any, res: any) {
         humidity = 70; 
       }
 
-      const idt = computeIDT(temp, humidity, windSpeed, solarRadiation);
+      const { utci, tmrt, steadman } = computeIDT(
+        temp,
+        humidity,
+        windSpeed,
+        solarRadiation,
+        auditoriaTemporal.timestampFortalezaISO,
+        horaFortaleza
+      );
+      const idt = utci;
       const icu = computeICU(temp, minTemp);
       const baseline = STATION_BASELINES[dev.id] ?? 29.0;
       const avgAnomaly = parseFloat((temp - baseline).toFixed(2));
       const isRef = dev.id === minTempId;
 
+      const coords = validarCoordenadaFortaleza(dev.latitude, dev.longitude, mapping.latDefault, mapping.lngDefault);
       processedStations.push({
         id: dev.id.toString(),
         name: mapping.cleanName + (isRef ? ' (Ref. Térmica)' : ''),
-        lat: parseFloat(dev.latitude) || mapping.latDefault,
-        lng: parseFloat(dev.longitude) || mapping.lngDefault,
+        lat: coords.lat,
+        lng: coords.lng,
         temp,
         humidity,
         windSpeed,
         solarRadiation: parseFloat(solarRadiation.toFixed(1)),
         idt,
+        utci,
+        tmrt,
+        idtSteadman: steadman,
         icu,
         avgAnomaly,
         status: isSpurious ? 'OFFLINE' : computeStatus(idt),
@@ -498,6 +595,8 @@ export default async function handler(req: any, res: any) {
           ? Math.max(100, Math.min(1000, 800 * Math.sin(Math.PI * (hourFortaleza - 6) / 11)))
           : 0;
       
+      const resIdt = computeIDT(temp, humidity, windSpeed, solarRadiation, timestampFallbackGMT3, hourFortaleza);
+
       return {
         id: idStr,
         name: mapping.cleanName,
@@ -507,10 +606,13 @@ export default async function handler(req: any, res: any) {
         humidity,
         windSpeed,
         solarRadiation: parseFloat(solarRadiation.toFixed(1)),
-        idt: computeIDT(temp, humidity, windSpeed, solarRadiation),
+        idt: resIdt.utci,
+        utci: resIdt.utci,
+        tmrt: resIdt.tmrt,
+        idtSteadman: resIdt.steadman,
         icu: 0,
         avgAnomaly: parseFloat((temp - baseline).toFixed(2)),
-        status: computeStatus(computeIDT(temp, humidity, windSpeed, solarRadiation)),
+        status: computeStatus(resIdt.utci),
         primaryArea: mapping.primaryArea,
         secondaryAreas: mapping.secondaryAreas,
         isReference: false,
@@ -531,14 +633,17 @@ export default async function handler(req: any, res: any) {
     });
 
     const finalSimulated = simulatedStations.map(s => {
-      const idt = computeIDT(s.temp, s.humidity, s.windSpeed, s.solarRadiation);
+      const resIdt = computeIDT(s.temp, s.humidity, s.windSpeed, s.solarRadiation, timestampFallbackGMT3, hourFortaleza);
       const isRef = s.id === minTempIdSim;
       return {
         ...s,
         name: s.name + (isRef ? ' (Ref. Térmica)' : ''),
-        idt,
+        idt: resIdt.utci,
+        utci: resIdt.utci,
+        tmrt: resIdt.tmrt,
+        idtSteadman: resIdt.steadman,
         icu: computeICU(s.temp, minTempSim),
-        status: computeStatus(idt),
+        status: computeStatus(resIdt.utci),
         isReference: isRef
       };
     });

@@ -21,8 +21,14 @@ export interface StationData {
   humidity: number;
   windSpeed: number; // m/s
   solarRadiation: number; // W/m²
-  /** Índice de Desconforto Térmico (Agora como Temperatura Aparente de Steadman) */
+  /** Índice Principal de Desconforto Térmico (Calibrado para UTCI - Universal Thermal Climate Index) */
   idt: number;
+  /** UTCI explícito (°C) - Fiala/Bröde (2012) */
+  utci?: number;
+  /** Temperatura Radiante Média (Tmrt, °C) */
+  tmrt?: number;
+  /** Temperatura Aparente de Steadman à sombra (°C) */
+  idtSteadman?: number;
   /** Intensidade da Ilha de Calor Urbana: T_urbana − T_referência */
   icu: number;
   /** Anomalia média de 15 dias em relação à baseline histórica */
