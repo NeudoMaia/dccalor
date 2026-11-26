@@ -119,7 +119,7 @@ export const HISTORICAL_BASELINES: Record<string, number> = {
   'st-01': 28.59,
   'st-02': 31.04,
   'st-03': 32.39,
-  // Baselines climatológicas das 18 estações automáticas da Defesa Civil (série desde Set/2025)
+  // Baselines climatológicas das 20 estações automáticas da Defesa Civil (série desde Set/2025)
   '9169': 28.59, // Messejana
   '8836': 31.04, // Montese
   '8642': 32.39, // Centro
@@ -136,8 +136,10 @@ export const HISTORICAL_BASELINES: Record<string, number> = {
   '12041': 29.80, // Castelão
   '12124': 30.10, // Lagoa Redonda
   '12119': 29.60, // Paupina
-  '12180': 30.40, // Praia do Futuro I (Caça e Pesca)
-  '12086': 30.80, // Praia do Futuro II (De Lourdes)
+  '12180': 30.40, // Praia do Futuro I (De Lourdes)
+  '12086': 30.80, // Praia do Futuro II (Caça e Pesca)
+  '12171': 29.80, // Pedras
+  '12176': 30.00, // Mondubim
 };
 
 /**

@@ -392,20 +392,36 @@ export const ESTACOES_MAPPING: Record<number, {
     baseline: 29.60
   },
   12180: {
-    cleanName: 'Praia do Futuro I (Caça e Pesca)',
+    cleanName: 'Praia do Futuro I (De Lourdes)',
     primaryArea: 'Praia do Futuro I',
-    secondaryAreas: ['Caça e Pesca', 'De Lourdes', 'Papicu', 'Vicente Pinzón', 'Cidade 2000', 'Manuel Dias Branco'],
+    secondaryAreas: ['De Lourdes', 'Papicu', 'Vicente Pinzón', 'Cidade 2000', 'Manuel Dias Branco'],
     latDefault: -3.74479,
     lngDefault: -38.45430,
     baseline: 30.40
   },
   12086: {
-    cleanName: 'Praia do Futuro II (De Lourdes)',
+    cleanName: 'Praia do Futuro II (Caça e Pesca)',
     primaryArea: 'Praia do Futuro II',
-    secondaryAreas: ['De Lourdes', 'Manuel Dias Branco', 'Edson Queiroz', 'Cidade 2000', 'Sabiaguaba'],
+    secondaryAreas: ['Caça e Pesca', 'Manuel Dias Branco', 'Edson Queiroz', 'Cidade 2000', 'Sabiaguaba'],
     latDefault: -3.76515,
     lngDefault: -38.44077,
     baseline: 30.80
+  },
+  12171: {
+    cleanName: 'Pedras',
+    primaryArea: 'Pedras',
+    secondaryAreas: ['Ancuri', 'Paupina', 'Coaçu', 'São Bento', 'Santa Maria'],
+    latDefault: -3.87850,
+    lngDefault: -38.51392,
+    baseline: 29.80
+  },
+  12176: {
+    cleanName: 'Mondubim',
+    primaryArea: 'Mondubim',
+    secondaryAreas: ['Conjunto Esperança', 'Maraponga', 'Jardim Cearense', 'Parque São José', 'Novo Mondubim'],
+    latDefault: -3.81891,
+    lngDefault: -38.55790,
+    baseline: 30.00
   }
 };
 
@@ -607,8 +623,15 @@ export async function obterEstacoesAtuais(): Promise<{ estacoes: EstacaoAtual[];
       ultimoTimestampMedicaoGlobal = qcTemporal.timestampFortalezaISO;
       const horaFortaleza = qcTemporal.horaLocalFortaleza;
 
-      let temp = dev.dashboard?.temp ?? 28.0;
-      let humidity = dev.dashboard?.humi ?? 70;
+      const rawTemp = dev.dashboard?.temp;
+      const rawHumidity = dev.dashboard?.humi;
+      const sensoresAusentes =
+        typeof rawTemp !== 'number' ||
+        isNaN(rawTemp) ||
+        typeof rawHumidity !== 'number' ||
+        isNaN(rawHumidity);
+      let temp: number = sensoresAusentes ? NaN : rawTemp;
+      let humidity: number = sensoresAusentes ? NaN : rawHumidity;
       let windSpeed = dev.dashboard?.windSpeed ?? 
         (typeof dev.dashboard?.wind === 'number' ? parseFloat((dev.dashboard.wind / 3.6).toFixed(1)) : parseFloat((2.0 + Math.sin(dev.id) * 1.5).toFixed(1)));
 
@@ -676,9 +699,11 @@ export async function obterEstacoesAtuais(): Promise<{ estacoes: EstacaoAtual[];
       if (qcFlagInmet === 2) {
         statusAlerta = {
           nivel: 'OFFLINE',
-          descricao: violaConsistencia
-            ? 'Sensor em Calibração/Manutenção — Inconsistência Termodinâmica (Td > Tar)'
-            : 'Sensor em Calibração/Manutenção — Violação do Range Test Climatológico'
+          descricao: sensoresAusentes
+            ? 'Sensor Offline / Sem Leitura de Temperatura ou Umidade'
+            : violaConsistencia
+              ? 'Sensor em Calibração/Manutenção — Inconsistência Termodinâmica (Td > Tar)'
+              : 'Sensor em Calibração/Manutenção — Violação do Range Test Climatológico'
         };
       } else {
         tmrtAtual = calcularTmrtObservatorio(temp, humidity, windSpeed, solarRadiation, doyAtual, isPeakDiurnoAtual);

@@ -38,8 +38,10 @@ ESTACOES_OFICIAIS = [
     {"id": "12041", "nome": "Castelão", "bairro": "Boa Vista-Castelão", "baseline": 29.80},
     {"id": "12124", "nome": "Lagoa Redonda", "bairro": "Lagoa Redonda", "baseline": 30.10},
     {"id": "12119", "nome": "Paupina", "bairro": "Paupina", "baseline": 29.60},
-    {"id": "12180", "nome": "Praia do Futuro I (Caça e Pesca)", "bairro": "Praia do Futuro I", "baseline": 30.40},
-    {"id": "12086", "nome": "Praia do Futuro II (De Lourdes)", "bairro": "Praia do Futuro II", "baseline": 30.80},
+    {"id": "12180", "nome": "Praia do Futuro I (De Lourdes)", "bairro": "Praia do Futuro I", "baseline": 30.40},
+    {"id": "12086", "nome": "Praia do Futuro II (Caça e Pesca)", "bairro": "Praia do Futuro II", "baseline": 30.80},
+    {"id": "12171", "nome": "Pedras", "bairro": "Pedras", "baseline": 29.80},
+    {"id": "12176", "nome": "Mondubim", "bairro": "Mondubim", "baseline": 30.00},
 ]
 
 MAPA_ESTACOES = {e["id"]: e for e in ESTACOES_OFICIAIS}
@@ -452,6 +454,8 @@ class DCCALOREngine:
 
         registros_comparativos = []
         resumo_estacoes = []
+        estacoes_aquecimento = []
+        MIN_DIAS_AUDITORIA = 14
 
         for est in ESTACOES_OFICIAIS:
             df_est = df_diario_db[df_diario_db["estacao_id"] == est["id"]].sort_values("data").tail(dias_historico).reset_index(drop=True)
@@ -463,7 +467,8 @@ class DCCALOREngine:
             idts_reais = df_est["idt_steadman_medio"].astype(float).tolist()
             utcis_reais = df_est["utci_maximo"].astype(float).tolist()
 
-            # Ajuste de Holt (Nível e Tendência passo a passo)
+            # Ajuste de Holt (Nível e Tendência passo a passo) com inicialização neutra (trend=0)
+            # e amortecimento (damping) para evitar explosão em estações recém-instaladas
             n = len(temps_reais)
             levels_t = np.zeros(n)
             trends_t = np.zeros(n)
@@ -473,23 +478,24 @@ class DCCALOREngine:
             trends_utci = np.zeros(n)
 
             levels_t[0] = temps_reais[0]
-            trends_t[0] = temps_reais[1] - temps_reais[0]
+            trends_t[0] = 0.0
             levels_idt[0] = idts_reais[0]
-            trends_idt[0] = idts_reais[1] - idts_reais[0]
+            trends_idt[0] = 0.0
             levels_utci[0] = utcis_reais[0]
-            trends_utci[0] = utcis_reais[1] - utcis_reais[0]
+            trends_utci[0] = 0.0
 
+            phi = 0.85  # Fator de amortecimento de tendência (Gardner-McKenzie)
             for t in range(1, n):
-                nl_t = alpha * temps_reais[t] + (1 - alpha) * (levels_t[t - 1] + trends_t[t - 1])
-                nt_t = beta * (nl_t - levels_t[t - 1]) + (1 - beta) * trends_t[t - 1]
+                nl_t = alpha * temps_reais[t] + (1 - alpha) * (levels_t[t - 1] + phi * trends_t[t - 1])
+                nt_t = float(np.clip(beta * (nl_t - levels_t[t - 1]) + (1 - beta) * phi * trends_t[t - 1], -0.6, 0.6))
                 levels_t[t], trends_t[t] = nl_t, nt_t
 
-                nl_i = alpha * idts_reais[t] + (1 - alpha) * (levels_idt[t - 1] + trends_idt[t - 1])
-                nt_i = beta * (nl_i - levels_idt[t - 1]) + (1 - beta) * trends_idt[t - 1]
+                nl_i = alpha * idts_reais[t] + (1 - alpha) * (levels_idt[t - 1] + phi * trends_idt[t - 1])
+                nt_i = float(np.clip(beta * (nl_i - levels_idt[t - 1]) + (1 - beta) * phi * trends_idt[t - 1], -0.8, 0.8))
                 levels_idt[t], trends_idt[t] = nl_i, nt_i
 
-                nl_u = alpha * utcis_reais[t] + (1 - alpha) * (levels_utci[t - 1] + trends_utci[t - 1])
-                nt_u = beta * (nl_u - levels_utci[t - 1]) + (1 - beta) * trends_utci[t - 1]
+                nl_u = alpha * utcis_reais[t] + (1 - alpha) * (levels_utci[t - 1] + phi * trends_utci[t - 1])
+                nt_u = float(np.clip(beta * (nl_u - levels_utci[t - 1]) + (1 - beta) * phi * trends_utci[t - 1], -1.0, 1.0))
                 levels_utci[t], trends_utci[t] = nl_u, nt_u
 
             # Avaliação Walk-Forward para D+1 (previsto em t-1) e D+2 (previsto em t-2)
@@ -592,9 +598,10 @@ class DCCALOREngine:
                 })
 
             taxa_conf = round((dentro_count / len(reais_val)) * 100.0, 1)
-            resumo_estacoes.append({
+            item_resumo = {
                 "estacao_id": est["id"],
                 "estacao_nome": est["nome"],
+                "dias_historico": n,
                 "acuracia_d1_pct": acuracia_d1,
                 "acuracia_d2_pct": acuracia_d2,
                 "mae_d1": round(mae_d1, 2),
@@ -604,12 +611,16 @@ class DCCALOREngine:
                 "nmbe_pct": nmbe,
                 "taxa_conformidade_pct": taxa_conf,
                 "margem_ic95": margem_ic95
-            })
+            }
+            if n >= MIN_DIAS_AUDITORIA:
+                resumo_estacoes.append(item_resumo)
+            else:
+                estacoes_aquecimento.append(item_resumo)
 
         df_comp = pd.DataFrame(registros_comparativos)
         self.db.salvar_predicoes_comparativo(df_comp)
 
-        df_resumo = pd.DataFrame(resumo_estacoes)
+        df_resumo = pd.DataFrame(resumo_estacoes if resumo_estacoes else estacoes_aquecimento)
         acuracia_media_d1 = round(float(df_resumo["acuracia_d1_pct"].mean()), 2)
         acuracia_media_d2 = round(float(df_resumo["acuracia_d2_pct"].mean()), 2)
         mae_medio_d1 = round(float(df_resumo["mae_d1"].mean()), 2)
@@ -619,10 +630,11 @@ class DCCALOREngine:
         nmbe_medio = round(float(df_resumo["nmbe_pct"].mean()), 2)
         conformidade_media = round(float(df_resumo["taxa_conformidade_pct"].mean()), 1)
 
+        n_auditadas = len(df_resumo)
         self.db.registrar_auditoria({
             "timestamp": datetime.now().isoformat(),
-            "modelo": "Holt_2Dias_D1_D2_Malha_11_Estacoes",
-            "estacao_id": "REDE_11_EMAS",
+            "modelo": f"Holt_Damped_2Dias_Malha_{n_auditadas}_Estacoes",
+            "estacao_id": f"REDE_{n_auditadas}_EMAS",
             "acuracia_pct": acuracia_media_d2,
             "mae": mae_medio_d2,
             "rmse": rmse_medio_d2,
@@ -634,6 +646,7 @@ class DCCALOREngine:
         })
 
         print(f"[OK] Banco de Dados SQLite ('{self.db_path}') atualizado com {len(df_comp)} registros comparativos!")
+        print(f"    • Estações consolidadas auditadas (>= {MIN_DIAS_AUDITORIA}d): {n_auditadas} | Em aquecimento (< {MIN_DIAS_AUDITORIA}d): {len(estacoes_aquecimento)}")
         print(f"    • Acurácia Média D+1 (24h): {acuracia_media_d1}% (MAE: ±{mae_medio_d1} °C)")
         print(f"    • Acurácia Média D+2 (48h): {acuracia_media_d2}% (MAE: ±{mae_medio_d2} °C | RMSE: {rmse_medio_d2} °C)")
         print(f"    • CV(RMSE) Médio (Holt 48h): {cv_rmse_medio}% (Limite ASHRAE 14: < 15.0%)")

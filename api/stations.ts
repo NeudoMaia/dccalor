@@ -313,18 +313,32 @@ const STATION_MAPPINGS: Record<number, {
     lngDefault: -38.48869
   },
   12180: {
-    cleanName: 'Praia do Futuro I (Caça e Pesca)',
+    cleanName: 'Praia do Futuro I (De Lourdes)',
     primaryArea: 'Praia do Futuro I',
-    secondaryAreas: ['Caça e Pesca', 'De Lourdes', 'Papicu', 'Vicente Pinzón', 'Cidade 2000', 'Manuel Dias Branco'],
+    secondaryAreas: ['De Lourdes', 'Papicu', 'Vicente Pinzón', 'Cidade 2000', 'Manuel Dias Branco'],
     latDefault: -3.74479,
     lngDefault: -38.45430
   },
   12086: {
-    cleanName: 'Praia do Futuro II (De Lourdes)',
+    cleanName: 'Praia do Futuro II (Caça e Pesca)',
     primaryArea: 'Praia do Futuro II',
-    secondaryAreas: ['De Lourdes', 'Manuel Dias Branco', 'Edson Queiroz', 'Cidade 2000', 'Sabiaguaba'],
+    secondaryAreas: ['Caça e Pesca', 'Manuel Dias Branco', 'Edson Queiroz', 'Cidade 2000', 'Sabiaguaba'],
     latDefault: -3.76515,
     lngDefault: -38.44077
+  },
+  12171: {
+    cleanName: 'Pedras',
+    primaryArea: 'Pedras',
+    secondaryAreas: ['Ancuri', 'Paupina', 'Coaçu', 'São Bento', 'Santa Maria'],
+    latDefault: -3.87850,
+    lngDefault: -38.51392
+  },
+  12176: {
+    cleanName: 'Mondubim',
+    primaryArea: 'Mondubim',
+    secondaryAreas: ['Conjunto Esperança', 'Maraponga', 'Jardim Cearense', 'Parque São José', 'Novo Mondubim'],
+    latDefault: -3.81891,
+    lngDefault: -38.55790
   }
 };
 
@@ -346,8 +360,10 @@ const STATION_BASELINES: Record<number, number> = {
   12041: 29.8, // Castelão
   12124: 30.1, // Lagoa Redonda
   12119: 29.6, // Paupina
-  12180: 30.4, // Praia do Futuro I (Caça e Pesca)
-  12086: 30.8  // Praia do Futuro II (De Lourdes)
+  12180: 30.4, // Praia do Futuro I (De Lourdes)
+  12086: 30.8, // Praia do Futuro II (Caça e Pesca)
+  12171: 29.8, // Pedras
+  12176: 30.0  // Mondubim
 };
 
 function validarCoordenadaFortaleza(rawLat: any, rawLng: any, latDefault: number, lngDefault: number): { lat: number; lng: number } {
@@ -497,8 +513,16 @@ export default async function handler(req: any, res: any) {
       latestMeasurementISO = auditoriaTemporal.timestampFortalezaISO;
       const horaFortaleza = auditoriaTemporal.horaLocalFortaleza;
 
-      let temp = dev.dashboard?.temp ?? 28.0;
-      let humidity = dev.dashboard?.humi ?? 70;
+      const rawTemp = dev.dashboard?.temp;
+      const rawHumidity = dev.dashboard?.humi;
+      const missingSensors =
+        typeof rawTemp !== 'number' ||
+        isNaN(rawTemp) ||
+        typeof rawHumidity !== 'number' ||
+        isNaN(rawHumidity);
+
+      let temp = missingSensors ? (STATION_BASELINES[dev.id] ?? 29.0) : rawTemp;
+      let humidity = missingSensors ? 70 : rawHumidity;
 
       // Vento e Radiação do Plugfield (com modelagem biofísica e fotométrica)
       let windSpeed = dev.dashboard?.windSpeed ?? 
@@ -517,12 +541,14 @@ export default async function handler(req: any, res: any) {
           : 0);
           
       // [Módulo de Integridade]: Bateria de QC OMM / INMET
-      let isSpurious = false;
-      const td = computeDewPoint(temp, humidity);
-      if (temp < 15.0 || temp > 45.0 || humidity <= 0.0 || humidity > 100.0 || td > (temp + 0.05)) {
-        isSpurious = true;
-        temp = STATION_BASELINES[dev.id] ?? 29.0;
-        humidity = 70; 
+      let isSpurious = missingSensors;
+      if (!isSpurious) {
+        const td = computeDewPoint(temp, humidity);
+        if (temp < 15.0 || temp > 45.0 || humidity <= 0.0 || humidity > 100.0 || td > (temp + 0.05)) {
+          isSpurious = true;
+          temp = STATION_BASELINES[dev.id] ?? 29.0;
+          humidity = 70;
+        }
       }
 
       const { utci, tmrt, steadman } = computeIDT(
